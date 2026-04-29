@@ -1,0 +1,477 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule
+	xmlns:secure-properties="http://www.mulesoft.org/schema/mule/secure-properties"
+	xmlns:api-gateway="http://www.mulesoft.org/schema/mule/api-gateway"
+	xmlns:snowflake="http://www.mulesoft.org/schema/mule/snowflake"
+	xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:apikit="http://www.mulesoft.org/schema/mule/mule-apikit"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd http://www.mulesoft.org/schema/mule/mule-apikit http://www.mulesoft.org/schema/mule/mule-apikit/current/mule-apikit.xsd http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd 
+http://www.mulesoft.org/schema/mule/snowflake http://www.mulesoft.org/schema/mule/snowflake/current/mule-snowflake.xsd
+http://www.mulesoft.org/schema/mule/api-gateway http://www.mulesoft.org/schema/mule/api-gateway/current/mule-api-gateway.xsd
+http://www.mulesoft.org/schema/mule/secure-properties http://www.mulesoft.org/schema/mule/secure-properties/current/mule-secure-properties.xsd">
+	<http:listener-config
+		name="task-based-hotel-booking-agent-httpListenerConfig">
+		<http:listener-connection host="0.0.0.0"
+			port="8081" />
+	</http:listener-config>
+	<apikit:config
+		name="task-based-hotel-booking-agent-config"
+		api="resource::b5291168-e3e3-4df6-b025-bf9b1cdb62bd:task-based-hotel-booking-agent:1.0.0:oas:zip:task-based-hotel-booking-agent.yaml"
+		outboundHeadersMapName="outboundHeaders"
+		httpStatusVarName="httpStatus" />
+	<snowflake:snowflake-config
+		name="Snowflake_Config" doc:name="Snowflake Config"
+		doc:id="2eac1353-fd76-47b7-bdb4-c6b3049dc1a2">
+		<snowflake:snowflake-connection
+			accountName="${secure::snowflake.accountName}" warehouse="${secure::snowflake.warehouse}"
+			database="${secure::snowflake.database}" schema="${secure::snowflake.schema}" user="${secure::snowflake.user}"
+			password="${secure::snowflake.password}" role="${secure::snowflake.role}">
+			<reconnection>
+				<reconnect frequency="5000" count="3" />
+			</reconnection>
+		</snowflake:snowflake-connection>
+	</snowflake:snowflake-config>
+	<api-gateway:autodiscovery apiId="${instance_id}" ignoreBasePath="true" doc:name="API Autodiscovery" doc:id="ce67588f-cb65-46f4-b844-5f6c3825c269" flowRef="task-based-hotel-booking-agent-main" />
+	<secure-properties:config name="Secure_Properties_Config" doc:name="Secure Properties Config" doc:id="e81905ab-21c5-446d-a94a-6e22e1c5d207" file="dev-secure-properties.yaml" key="#[${mule.key}]" >
+		<secure-properties:encrypt algorithm="Blowfish" />
+	</secure-properties:config>
+	<flow name="task-based-hotel-booking-agent-main">
+		<http:listener
+			config-ref="task-based-hotel-booking-agent-httpListenerConfig"
+			path="/api/*">
+			<http:response
+				statusCode="#[vars.httpStatus default 200]">
+				<http:headers>#[vars.outboundHeaders default {}]</http:headers>
+			</http:response>
+			<http:error-response
+				statusCode="#[vars.httpStatus default 500]">
+				<http:body>#[payload]</http:body>
+				<http:headers>#[vars.outboundHeaders default {}]</http:headers>
+			</http:error-response>
+		</http:listener>
+		<apikit:router
+			config-ref="task-based-hotel-booking-agent-config" />
+		<error-handler>
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="On Error Propagate" doc:id="84482b38-da0b-4fec-80b3-5b362859708e" type="APIKIT:BAD_REQUEST" >
+				<ee:transform doc:name="Transform Message" doc:id="f0f10b2f-8eda-4f12-a519-037dc75d120e" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    timestamp     : now() as String{format: "yyyy-MM-dd'T'HH:mm:ss'Z'"},
+    status        : 400,
+    error         : "Bad Request",
+    message       : error.description,
+    path          : attributes.queryParams.requestPath
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[400]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<logger level="ERROR" doc:name="Error Logger" doc:id="85d13673-ba34-41d3-a237-0940cb2f915c" message="#[payload]" />
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="On Error Propagate" doc:id="705ce550-a2ac-44f4-b804-67b7d8311de4" type="APIKIT:NOT_FOUND" >
+				<ee:transform doc:name="Transform Message" doc:id="d4d241a8-ecb3-427d-a7cb-454ba44dbaf3" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    timestamp     : now() as String{format: "yyyy-MM-dd'T'HH:mm:ss'Z'"},
+    status        : 404,
+    error         : "Resource not found",
+    message       : error.description,
+    path          : attributes.queryParams.requestPath
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[404]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<logger level="ERROR" doc:name="Error Logger" doc:id="12c1fe49-249a-417e-bf59-0008652f9c56" message="#[payload]" />
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="On Error Propagate" doc:id="369dac19-fc65-4c3d-ba1b-af062f464f61" type="APIKIT:METHOD_NOT_ALLOWED" >
+				<ee:transform doc:name="Transform Message" doc:id="8867526b-18fd-4455-a207-cc322c1e79df" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    timestamp     : now() as String{format: "yyyy-MM-dd'T'HH:mm:ss'Z'"},
+    status        : 405,
+    error         : "Method not allowed",
+    message       : error.description,
+    path          : attributes.queryParams.requestPath
+}
+]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[405]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<logger level="ERROR" doc:name="Error Logger" doc:id="76131a40-a6b1-4e38-b4b7-de012e10042b" message="#[payload]" />
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="On Error Propagate" doc:id="8e7b235a-3392-4968-895c-e5c3f8e39cf5" type="APIKIT:NOT_ACCEPTABLE" >
+				<ee:transform doc:name="Transform Message" doc:id="530a49fb-ae88-4aaa-a520-84fabf6bae26" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    timestamp     : now() as String{format: "yyyy-MM-dd'T'HH:mm:ss'Z'"},
+    status        : 406,
+    error         : "Not acceptable",
+    message       : error.description,
+    path          : attributes.queryParams.requestPath
+}
+]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[406]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<logger level="ERROR" doc:name="Error Logger" doc:id="aa9b884e-d883-4f11-82ea-d914d322ccbf" message="#[payload]" />
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="On Error Propagate" doc:id="977172e4-d483-47a0-9a39-d567ae0b2b42" type="APIKIT:UNSUPPORTED_MEDIA_TYPE" >
+				<ee:transform doc:name="Transform Message" doc:id="ae227359-7c31-4bd9-8898-1197e9fb3892" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    timestamp     : now() as String{format: "yyyy-MM-dd'T'HH:mm:ss'Z'"},
+    status        : 415,
+    error         : "Unsupported media type",
+    message       : error.description,
+    path          : attributes.queryParams.requestPath
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[415]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<logger level="ERROR" doc:name="Error Logger" doc:id="d387749c-0700-4422-9458-067c093c7ff8" message="#[payload]" />
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="On Error Propagate" doc:id="40e20941-d723-4ea3-9651-2ad351a8a622" type="APIKIT:NOT_IMPLEMENTED" >
+				<ee:transform doc:name="Transform Message" doc:id="bff21690-dd47-4501-94e2-7b391610c222" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    timestamp     : now() as String{format: "yyyy-MM-dd'T'HH:mm:ss'Z'"},
+    status        : 501,
+    error         : "Not Implemented",
+    message       : error.description,
+    path          : attributes.queryParams.requestPath
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[501]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<logger level="ERROR" doc:name="Error Logger" doc:id="fc38d1a2-f5dc-47f3-8988-c650fb3ae13c" message="#[payload]" />
+			</on-error-propagate>
+		</error-handler>
+	</flow>
+	<flow
+		name="get:\availability:task-based-hotel-booking-agent-config">
+		<logger level="INFO" doc:name="Start Logger"
+			doc:id="2227d7fc-21fb-41c6-8a92-bb0c7478efed"
+			message='#["[" ++ correlationId ++ "] start of the flow " ++ flow.name]' />
+		<ee:transform doc:name="Request Param"
+			doc:id="8502ac92-40ba-4aaf-b3f1-8dd40762dcf5">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="requestParam"><![CDATA[%dw 2.0
+output application/json
+---
+{
+    check_in_date  : attributes.queryParams.checkInDate,
+    check_out_date : attributes.queryParams.checkOutDate,
+    status         : "cancelled"
+}]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<snowflake:select
+			doc:id="398c13b7-2a77-4948-8ba1-a64668f9d781"
+			config-ref="Snowflake_Config" doc:name="Get Available Rooms">
+			<snowflake:sql><![CDATA[SELECT
+    LISTAGG(r.room_id, ',') WITHIN GROUP (ORDER BY r.room_id) AS availableRooms
+FROM rooms r
+WHERE r.room_id NOT IN (
+    SELECT res.room_id
+    FROM reservations res
+    WHERE res.status != :status
+      AND res.check_in_date  < :check_out_date
+      AND res.check_out_date > :check_in_date
+)]]></snowflake:sql>
+			<snowflake:input-parameters><![CDATA[#[{
+    check_in_date  : vars.requestParam.check_in_date,
+    check_out_date : vars.requestParam.check_out_date,
+    status         : vars.requestParam.status
+}]]]></snowflake:input-parameters>
+		</snowflake:select>
+		<ee:transform doc:name="Transforming Response into Json"
+			doc:id="7cadbcc2-bb56-44ff-a8e4-924078810fec">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    availableRooms: payload[0].AVAILABLEROOMS
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<logger level="INFO" doc:name="Trace Logger"
+			doc:id="a5e5efc5-473a-4902-9dce-612cd05ed984"
+			message='#[output text/plain&#10;---&#10;"[" ++ correlationId ++ "] [INFO] get:\\availability response payload: " ++ write(payload, "application/json")]' />
+		<logger level="INFO" doc:name="End Logger"
+			doc:id="f47c9893-7ab9-43f0-b925-737d0d18fd10"
+			message='#["[" ++ correlationId ++ "] end of the flow " ++ flow.name]' />
+		<error-handler>
+			<on-error-propagate enableNotifications="true"
+				logException="true" doc:name="Snowflake Connectivity Error"
+				doc:id="82cf1dc0-5594-4635-9612-bf648bfc4c87"
+				type="SNOWFLAKE:CONNECTIVITY">
+				<logger level="ERROR" doc:name="Connectivity Error Logger"
+					doc:id="99021c3c-6305-4b8b-be73-13a4c48be6b9"
+					message='#["[" ++ correlationId ++ "] [ERROR] Snowflake connectivity failure in flow: " ++ flow.name ++ " | Error: " ++ error.description]' />
+				<ee:transform doc:name="Connectivity Error Response"
+					doc:id="1c217f08-1b4f-41f8-bca1-e3f415dec38a">
+					<ee:message>
+						<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    message       : "Database service is temporarily unavailable. Please try again later."
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus"><![CDATA[503
+						]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true"
+				logException="true" doc:name="Snowflake Query Error"
+				doc:id="325a787e-8b2c-473d-82d1-36a99853168d"
+				type="SNOWFLAKE:QUERY_EXECUTION">
+				<logger level="ERROR" doc:name="Query Execution Error Logger"
+					doc:id="ba0fe32f-27a1-48f8-86dd-3d2a08542e55"
+					message='#["[" ++ correlationId ++ "] [ERROR] Snowflake query execution failure in flow: " ++ flow.name ++ " | Error: " ++ error.description]' />
+				<ee:transform doc:name="Query Error Response"
+					doc:id="6f28f017-1dab-4567-af2d-30f1ce58cf1d">
+					<ee:message>
+						<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    message       : "Failed to retrieve availability data. Please contact support."
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus"><![CDATA[500
+						]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true"
+				logException="true" doc:name="Generic Error"
+				doc:id="7fe4acff-079d-49f6-bd14-81389514513d" type="ANY">
+				<logger level="ERROR" doc:name="Generic Error Logger"
+					doc:id="945c3880-e680-46fc-8500-69eb76daa2ea"
+					message='#["[" ++ correlationId ++ "] [ERROR] Unexpected error in flow: " ++ flow.name ++ " | Type: " ++ error.errorType.identifier ++ " | Error: " ++ error.description]' />
+				<ee:transform doc:name="Generic Error Response"
+					doc:id="6997ce55-81eb-443d-a655-fb4a9ed0cefa">
+					<ee:message>
+						<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    message       : "An unexpected error occurred. Please contact support."
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus"><![CDATA[500
+						]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</on-error-propagate>
+		</error-handler>
+	</flow>
+	<flow
+		name="post:\reservations:application\json:task-based-hotel-booking-agent-config">
+		<logger level="INFO" doc:name="Start Logger"
+			doc:id="52402584-c1d3-450b-9ba8-20e6a2fb4963"
+			message='#["[" ++ correlationId ++ "] start of the flow " ++ flow.name]' />
+		<ee:transform
+			doc:name="Mapping Raw Payload into Standard"
+			doc:id="8b83394e-183f-4c50-9ba5-166c79876ca2">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    customer_name   : payload.customerName,
+    room_id         : payload.roomId,
+    room_type       : payload.roomType,
+    check_in_date   : payload.checkInDate,
+    check_out_date  : payload.checkOutDate,
+    payment_status  : payload.paymentStatus default "pending",
+    status          : "confirmed",
+    source          : attributes.queryParams.source default "web"
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<set-variable value="#[payload.status]" doc:name="Set Status" doc:id="2e379025-5445-47f2-ab42-757dedfd5a9a" variableName="status"/>
+		<snowflake:insert
+			doc:name="Insert Reservation Record"
+			doc:id="56aab6d1-9354-496a-bbac-c445d8b6bede"
+			config-ref="Snowflake_Config">
+			<snowflake:sql><![CDATA[INSERT INTO reservations (customer_name, room_id, room_type, check_in_date, check_out_date, payment_status, status, source)
+VALUES (:customer_name, :room_id, :room_type, :check_in_date, :check_out_date, :payment_status, :status, :source)
+]]></snowflake:sql>
+			<snowflake:input-parameters><![CDATA[#[{
+    customer_name   : payload.customer_name,
+    room_id         : payload.room_id,
+    room_type       : payload.room_type,
+    check_in_date   : payload.check_in_date,
+    check_out_date  : payload.check_out_date,
+    payment_status  : payload.payment_status default "pending",
+    status          : payload.status default "confirmed",
+    source          : payload.source default "web"
+}]]]></snowflake:input-parameters>
+			<snowflake:auto-generated-keys-column-indexes />
+			<snowflake:auto-generated-keys-column-names />
+		</snowflake:insert>
+		<ee:transform
+			doc:name="Transform Response from Snowflake"
+			doc:id="cab530cb-7ce2-471d-92f0-153ee8b6855c">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<choice doc:name="Choice"
+			doc:id="38ce8cd2-0cad-48e8-bd58-fb8772118354">
+			<when expression="#[payload.affectedRows==1]">
+				<snowflake:select doc:name="Fetching Latest Record"
+					doc:id="4ac93e21-a64b-4771-93e7-e1f122694ee4"
+					config-ref="Snowflake_Config">
+					<snowflake:sql><![CDATA[SELECT RESERVATION_ID
+FROM RESERVATIONS
+ORDER BY RESERVATION_ID DESC
+LIMIT 1;]]></snowflake:sql>
+				</snowflake:select>
+				<ee:transform doc:name="Transform Get Response"
+					doc:id="f5130081-9b76-43e9-b95d-4ffca211b04c">
+					<ee:message>
+						<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-payload>
+					</ee:message>
+				</ee:transform>
+			</when>
+			<otherwise>
+				<raise-error doc:name="INSERT FAILED"
+					doc:id="767497c8-cdcc-454c-a9e6-9422e229d8ef"
+					type="SNOWFLAKE INSERT: INSERT FAILED"
+					description="Record is not inserted" />
+				<logger level="ERROR" doc:name="Insert Failed Logger"
+					doc:id="d5292847-4333-4901-b7e8-6cfd953ba687"
+					message='#[output text/plain&#10;---&#10;"In Flow" ++ flow.name ++ "INSERT FAILED" ++ "Correlation id is:" ++ correlationId]' />
+			</otherwise>
+		</choice>
+		<ee:transform doc:name="Transforming Response into Json"
+			doc:id="b07891f3-24de-4be7-a337-e18db0dbed19">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+    reservationId : payload.RESERVATION_ID[0],
+    status        : vars.status
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<logger level="INFO" doc:name="Trace Logger"
+			doc:id="bf10fd4f-91fb-43fe-abf5-51cab77af567"
+			message='#[output text/plain&#10;---&#10;"[" ++ correlationId ++ "] [INFO] post:\\reservations response payload: " ++ write(payload, "application/json")]' />
+		<logger level="INFO" doc:name="End Logger"
+			doc:id="5fa77661-a7cb-4728-ae44-df6a186807b0"
+			message='#["[" ++ correlationId ++ "] end of the flow " ++ flow.name]' />
+		<error-handler >
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="Snowflake Connectivity Error" doc:id="fa946213-5411-4642-8f27-221241723453" type="SNOWFLAKE:CONNECTIVITY" >
+				<logger level="ERROR" doc:name="Connectivity Error Logger" doc:id="630171ed-862f-46a0-9e96-50e167691a64" message='#["[" ++ correlationId ++ "] [ERROR] Snowflake connectivity failure in flow: " ++ flow.name ++ " | Error: " ++ error.description]' />
+				<ee:transform doc:name="Connectivity Error Response" doc:id="c04f92ea-5015-4d89-8496-45f29aab4392" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    message       : "Database service is temporarily unavailable. Please try again later."
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[503
+						]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="Snowflake Query Error" doc:id="4025c884-a9b9-40f0-ba56-67dce6d56414" type="SNOWFLAKE:QUERY_EXECUTION" >
+				<logger level="ERROR" doc:name="Query Execution Error Logger" doc:id="014b2390-f42d-45dc-a39e-0c03b421529c" message='#["[" ++ correlationId ++ "] [ERROR] Snowflake query execution failure in flow: " ++ flow.name ++ " | Error: " ++ error.description]' />
+				<ee:transform doc:name="Query Error Response" doc:id="7b30c45e-68d1-4b00-818d-da8159bf14b2" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    message       : "Failed to process reservation. Please contact support."
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[500
+						]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</on-error-propagate>
+			<on-error-propagate enableNotifications="true" logException="true" doc:name="Generic Error" doc:id="5c625181-c8f2-40d1-9b7e-500dabc38936" type="ANY" >
+				<logger level="ERROR" doc:name="Generic Error Logger" doc:id="8c18aa96-46dc-4a03-8f6c-40a3b5b67347" message='#["[" ++ correlationId ++ "] [ERROR] Unexpected error in flow: " ++ flow.name ++ " | Type: " ++ error.errorType.identifier ++ " | Error: " ++ error.description]' />
+				<ee:transform doc:name="Generic Error Response" doc:id="829de79e-b276-4703-b09e-00069d704069" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+    correlationId : correlationId,
+    message       : "An unexpected error occurred. Please contact support."
+}]]></ee:set-payload>
+					</ee:message>
+					<ee:variables >
+						<ee:set-variable variableName="httpStatus" ><![CDATA[500
+						]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</on-error-propagate>
+		</error-handler>
+	</flow>
+</mule>
